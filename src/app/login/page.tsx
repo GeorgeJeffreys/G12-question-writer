@@ -10,45 +10,46 @@ export default async function LoginPage({
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
-      <h1 className="mb-1 text-2xl font-semibold">Sign in</h1>
-      <p className="mb-6 text-sm text-gray-500">G12++ Question Writer</p>
-
-      {error && (
-        <p className="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          {error}
-        </p>
-      )}
-
-      <form action={signIn} className="space-y-4">
-        <div>
-          <label className="mb-1 block text-sm font-medium">Email</label>
-          <input
-            type="email"
-            name="email"
-            required
-            className="w-full rounded border border-gray-300 px-3 py-2"
-          />
+      <div className="mb-6 flex items-center gap-2.5">
+        <div className="nav__mark" style={{ width: 28, height: 28 }}>
+          G
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium">Password</label>
-          <input
-            type="password"
-            name="password"
-            required
-            className="w-full rounded border border-gray-300 px-3 py-2"
-          />
+          <div className="text-wf-lg font-medium">G12++</div>
+          <div className="text-wf-xs text-wf-text3">Question pipeline</div>
         </div>
-        <button
-          type="submit"
-          className="w-full rounded bg-gray-900 px-4 py-2 text-white hover:bg-gray-700"
-        >
-          Sign in
-        </button>
-      </form>
+      </div>
 
-      <p className="mt-4 text-sm text-gray-600">
+      <div className="panel">
+        <div className="panel__bd">
+          <h1 className="mb-1 text-xl font-medium">Sign in</h1>
+          <p className="mb-5 text-wf-sm text-wf-text2">Welcome back.</p>
+
+          {error && (
+            <p className="callout mb-4 text-wf-base">
+              <span className="callout__body">{error}</span>
+            </p>
+          )}
+
+          <form action={signIn} className="stack" style={{ gap: 14 }}>
+            <div>
+              <label className="mb-1.5 block text-wf-base font-medium">Email</label>
+              <input type="email" name="email" required className="field" />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-wf-base font-medium">Password</label>
+              <input type="password" name="password" required className="field" />
+            </div>
+            <button type="submit" className="btn btn--primary" style={{ height: 36 }}>
+              Sign in
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <p className="mt-4 text-center text-wf-base text-wf-text2">
         No account?{" "}
-        <Link href="/signup" className="font-medium underline">
+        <Link href="/signup" className="font-medium text-wf-accent">
           Sign up
         </Link>
       </p>

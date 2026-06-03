@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { NavBar } from "@/components/NavBar";
+import { Sidebar } from "@/components/Sidebar";
 
 // Server-side admin guard. RLS is the real boundary; this just keeps
 // non-admins out of the admin UI and gives a clean redirect.
@@ -25,16 +25,13 @@ export default async function AdminLayout({
   if (profile?.role !== "admin") redirect("/freelancer/items");
 
   return (
-    <div>
-      <NavBar
-        title="G12++ Admin"
-        links={[
-          { href: "/admin/items", label: "Items" },
-          { href: "/admin/bank", label: "Question bank" },
-        ]}
-        userLabel={profile.full_name || profile.email}
+    <div className="shell">
+      <Sidebar
+        role="admin"
+        userName={profile.full_name || profile.email}
+        userRole="Coordinator · admin"
       />
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      <div className="main">{children}</div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { NavBar } from "@/components/NavBar";
+import { Sidebar } from "@/components/Sidebar";
 
 export default async function FreelancerLayout({
   children,
@@ -24,13 +24,13 @@ export default async function FreelancerLayout({
   if (profile?.role === "admin") redirect("/admin/items");
 
   return (
-    <div>
-      <NavBar
-        title="G12++ Writer"
-        links={[{ href: "/freelancer/items", label: "My items" }]}
-        userLabel={profile?.full_name || profile?.email || ""}
+    <div className="shell shell--slim">
+      <Sidebar
+        role="freelancer"
+        userName={profile?.full_name || profile?.email || ""}
+        userRole="Question writer"
       />
-      <main className="mx-auto max-w-4xl px-6 py-8">{children}</main>
+      <div className="main">{children}</div>
     </div>
   );
 }
