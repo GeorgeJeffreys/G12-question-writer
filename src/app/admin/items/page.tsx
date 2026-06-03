@@ -1,11 +1,15 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Assignee } from "@/components/Avatar";
+import { Icon } from "@/components/Icon";
+import { qs } from "@/lib/format";
 import {
+  DIFFICULTY_BANDS,
   DIFFICULTY_LABELS,
-  ITEM_STATUSES,
+  QUESTION_TYPES,
   QUESTION_TYPE_LABELS,
-  STATUS_LABELS,
   type DifficultyBand,
   type ItemStatus,
   type QuestionType,
@@ -21,12 +25,25 @@ type Row = {
   assignee: { full_name: string; email: string } | null;
 };
 
+const CARDS: { label: string; st: ItemStatus; dot: string }[] = [
+  { label: "Draft", st: "draft", dot: "#9a9aa3" },
+  { label: "Assigned", st: "assigned", dot: "#4f7bf0" },
+  { label: "In review", st: "submitted", dot: "#e09a2e" },
+  { label: "Approved", st: "approved", dot: "#3da968" },
+];
+
 export default async function AdminItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; assignee?: string }>;
+  searchParams: Promise<{
+    status?: string;
+    type?: string;
+    band?: string;
+    assignee?: string;
+    q?: string;
+  }>;
 }) {
-  const { status, assignee } = await searchParams;
+  const sp = await searchParams;
   const supabase = await createClient();
 
   const { data: freelancers } = await supabase
@@ -35,6 +52,12 @@ export default async function AdminItemsPage({
     .eq("role", "freelancer")
     .order("full_name");
 
+  // Status counts across all items (admin sees all under RLS).
+  const { data: statusRows } = await supabase.from("items").select("status");
+  const counts: Record<string, number> = {};
+  for (const r of statusRows ?? []) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  const total = statusRows?.length ?? 0;
+
   let query = supabase
     .from("items")
     .select(
@@ -42,114 +65,150 @@ export default async function AdminItemsPage({
     )
     .order("created_at", { ascending: false });
 
-  if (status) query = query.eq("status", status);
-  if (assignee) query = query.eq("assigned_freelancer_id", assignee);
+  if (sp.status) query = query.eq("status", sp.status);
+  if (sp.type) query = query.eq("question_type", sp.type);
+  if (sp.band) query = query.eq("difficulty_band", sp.band);
+  if (sp.assignee) query = query.eq("assigned_freelancer_id", sp.assignee);
+  if (sp.q) query = query.ilike("title", `%${sp.q}%`);
 
   const { data } = await query;
   const items = (data ?? []) as unknown as Row[];
 
   return (
-    <div>
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-semibold">Items</h1>
-        <Link
-          href="/admin/items/new"
-          className="rounded bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700"
-        >
-          New item
-        </Link>
-      </div>
+    <>
+      <PageHeader
+        title="Items"
+        sub={`${total} items across the G12++ pipeline`}
+        actions={
+          <>
+            <form method="get" className="search">
+              <Icon name="search" />
+              <input name="q" defaultValue={sp.q ?? ""} placeholder="Search items…" />
+              {sp.status && <input type="hidden" name="status" value={sp.status} />}
+              {sp.type && <input type="hidden" name="type" value={sp.type} />}
+              {sp.band && <input type="hidden" name="band" value={sp.band} />}
+              {sp.assignee && (
+                <input type="hidden" name="assignee" value={sp.assignee} />
+              )}
+            </form>
+            <Link href="/admin/items/new" className="btn btn--primary">
+              <Icon name="plus" />
+              New item
+            </Link>
+          </>
+        }
+      />
 
-      <form method="get" className="mb-4 flex flex-wrap items-end gap-3">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Status</label>
-          <select
-            name="status"
-            defaultValue={status ?? ""}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All</option>
-            {ITEM_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABELS[s]}
+      <div className="content stack" style={{ gap: 18 }}>
+        <div className="cards">
+          {CARDS.map((c) => {
+            const on = sp.status === c.st;
+            const href =
+              "/admin/items" +
+              qs({
+                ...sp,
+                status: on ? undefined : c.st,
+              });
+            return (
+              <Link
+                key={c.st}
+                href={href}
+                className={"card card--btn" + (on ? " card--on" : "")}
+              >
+                <div className="card__lbl">
+                  <span className="card__dot" style={{ background: c.dot }} />
+                  {c.label}
+                </div>
+                <div className="card__val">{counts[c.st] ?? 0}</div>
+              </Link>
+            );
+          })}
+        </div>
+
+        <form method="get" className="row" style={{ gap: 10 }}>
+          {sp.q && <input type="hidden" name="q" value={sp.q} />}
+          {sp.status && <input type="hidden" name="status" value={sp.status} />}
+          <select name="type" defaultValue={sp.type ?? ""} className="select">
+            <option value="">Type: any</option>
+            {QUESTION_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {QUESTION_TYPE_LABELS[t]}
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Assignee</label>
-          <select
-            name="assignee"
-            defaultValue={assignee ?? ""}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All</option>
+          <select name="band" defaultValue={sp.band ?? ""} className="select">
+            <option value="">Band: any</option>
+            {DIFFICULTY_BANDS.map((d) => (
+              <option key={d} value={d}>
+                {DIFFICULTY_LABELS[d]}
+              </option>
+            ))}
+          </select>
+          <select name="assignee" defaultValue={sp.assignee ?? ""} className="select">
+            <option value="">Assignee: any</option>
             {(freelancers ?? []).map((f) => (
               <option key={f.id} value={f.id}>
                 {f.full_name || f.email}
               </option>
             ))}
           </select>
-        </div>
-        <button
-          type="submit"
-          className="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
-        >
-          Filter
-        </button>
-        <Link
-          href="/admin/items"
-          className="px-2 py-1.5 text-sm text-gray-500 underline"
-        >
-          Reset
-        </Link>
-      </form>
+          <button type="submit" className="btn btn--sm">
+            <Icon name="filter" />
+            Apply
+          </button>
+          <div style={{ flex: 1 }} />
+          {sp.status || sp.type || sp.band || sp.assignee || sp.q ? (
+            <Link href="/admin/items" className="btn btn--ghost btn--sm">
+              Clear ×
+            </Link>
+          ) : (
+            <span className="faint text-wf-sm">{items.length} of {total} shown</span>
+          )}
+        </form>
 
-      <div className="overflow-hidden rounded border border-gray-200 bg-white">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-gray-500">
-            <tr>
-              <th className="px-4 py-2 font-medium">Title</th>
-              <th className="px-4 py-2 font-medium">Status</th>
-              <th className="px-4 py-2 font-medium">Assignee</th>
-              <th className="px-4 py-2 font-medium">Type</th>
-              <th className="px-4 py-2 font-medium">Skill</th>
-              <th className="px-4 py-2 font-medium">Difficulty</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.length === 0 && (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead>
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                  No items match.
-                </td>
+                <th style={{ width: "40%" }}>Item</th>
+                <th>Question type</th>
+                <th>Difficulty band</th>
+                <th>Assignee</th>
+                <th>Status</th>
               </tr>
-            )}
-            {items.map((it) => (
-              <tr key={it.id} className="border-t border-gray-100 hover:bg-gray-50">
-                <td className="px-4 py-2">
-                  <Link href={`/admin/items/${it.id}`} className="font-medium underline">
-                    {it.title}
-                  </Link>
-                </td>
-                <td className="px-4 py-2">
-                  <StatusBadge status={it.status} />
-                </td>
-                <td className="px-4 py-2 text-gray-600">
-                  {it.assignee?.full_name || it.assignee?.email || "—"}
-                </td>
-                <td className="px-4 py-2 text-gray-600">
-                  {QUESTION_TYPE_LABELS[it.question_type]}
-                </td>
-                <td className="px-4 py-2 text-gray-600">{it.skill?.name ?? "—"}</td>
-                <td className="px-4 py-2 text-gray-600">
-                  {DIFFICULTY_LABELS[it.difficulty_band]}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="faint" style={{ textAlign: "center", padding: 32 }}>
+                    No items match.
+                  </td>
+                </tr>
+              )}
+              {items.map((it) => (
+                <tr key={it.id}>
+                  <td>
+                    <Link href={`/admin/items/${it.id}`}>
+                      <div className="cell-title">{it.title}</div>
+                      <div className="cell-sub mono">{it.skill?.name ?? "—"}</div>
+                    </Link>
+                  </td>
+                  <td className="muted">{QUESTION_TYPE_LABELS[it.question_type]}</td>
+                  <td className="muted">{DIFFICULTY_LABELS[it.difficulty_band]}</td>
+                  <td>
+                    <Assignee
+                      name={it.assignee?.full_name || it.assignee?.email}
+                    />
+                  </td>
+                  <td>
+                    <StatusBadge status={it.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

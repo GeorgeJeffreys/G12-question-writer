@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { ItemForm } from "@/components/ItemForm";
+import { PageHeader } from "@/components/PageHeader";
 import { createItem } from "@/app/admin/actions";
 
 export default async function NewItemPage() {
@@ -15,13 +16,15 @@ export default async function NewItemPage() {
   ]);
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-semibold">New item</h1>
-      <ItemForm
-        action={createItem}
-        skills={skills ?? []}
-        freelancers={freelancers ?? []}
-      />
-    </div>
+    <>
+      <PageHeader title="New item" back={{ href: "/admin/items", label: "Items" }} />
+      <div className="content">
+        <ItemForm
+          action={createItem}
+          skills={skills ?? []}
+          freelancers={freelancers ?? []}
+        />
+      </div>
+    </>
   );
 }

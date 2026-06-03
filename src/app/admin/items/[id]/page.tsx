@@ -1,8 +1,13 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Assignee } from "@/components/Avatar";
+import { Icon } from "@/components/Icon";
+import { SubmissionViewer } from "@/components/SubmissionViewer";
+import { Conversation, type ConvMessage } from "@/components/Conversation";
 import { deleteItem, reviewSubmission } from "@/app/admin/actions";
+import { shortDate, dateTime } from "@/lib/format";
 import {
   DIFFICULTY_LABELS,
   QUESTION_TYPE_LABELS,
@@ -31,6 +36,9 @@ export default async function AdminItemDetail({
 }) {
   const { id } = await params;
   const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   const { data: itemData } = await supabase
     .from("items")
@@ -48,186 +56,257 @@ export default async function AdminItemDetail({
     .select("*")
     .eq("item_id", id)
     .order("version", { ascending: false });
-
   const subs = (submissions ?? []) as Submission[];
   const latest = subs[0];
 
-  // Reviews across all versions, newest first, to show the comment trail.
   const { data: reviewData } = await supabase
     .from("reviews")
-    .select("*")
-    .in(
-      "submission_id",
-      subs.map((s) => s.id),
-    )
+    .select("*, reviewer:profiles!reviewer_id(full_name, email)")
+    .in("submission_id", subs.map((s) => s.id))
     .order("created_at", { ascending: false });
-  const reviews = (reviewData ?? []) as Review[];
-  const reviewsBySubmission = new Map<string, Review[]>();
-  for (const r of reviews) {
-    const arr = reviewsBySubmission.get(r.submission_id) ?? [];
-    arr.push(r);
-    reviewsBySubmission.set(r.submission_id, arr);
-  }
+  const reviews = (reviewData ?? []) as (Review & {
+    reviewer: { full_name: string; email: string } | null;
+  })[];
 
-  // Short-lived signed URLs (private bucket), generated under the admin session.
+  const { data: messageData } = await supabase
+    .from("messages")
+    .select("*, sender:profiles!sender_id(full_name, email, role)")
+    .eq("item_id", id)
+    .order("created_at", { ascending: true });
+  const messages: ConvMessage[] = (messageData ?? []).map((m) => {
+    const sender = (m as { sender: { full_name: string; email: string; role: string } | null }).sender;
+    return {
+      id: m.id,
+      name: sender?.full_name || sender?.email || "Unknown",
+      role: sender?.role === "admin" ? "admin" : "writer",
+      you: m.sender_id === user?.id,
+      time: shortDate(m.created_at),
+      body: m.body,
+    };
+  });
+
+  const { data: meProfile } = await supabase
+    .from("profiles")
+    .select("full_name, email")
+    .eq("id", user?.id ?? "")
+    .single();
+  const meName = meProfile?.full_name || meProfile?.email || "You";
+
+  // Signed URLs for previews/downloads (admin can read all under RLS).
   const signedByPath = new Map<string, string>();
   if (subs.length > 0) {
     const { data: signed } = await supabase.storage
       .from("submissions")
-      .createSignedUrls(
-        subs.map((s) => s.file_path),
-        60,
-      );
+      .createSignedUrls(subs.map((s) => s.file_path), 60);
     for (const s of signed ?? []) {
       if (s.signedUrl && s.path) signedByPath.set(s.path, s.signedUrl);
     }
   }
+  const latestUrl = latest ? signedByPath.get(latest.file_path) : undefined;
+
+  // Combined version timeline (submissions + review outcomes), newest first.
+  type TL =
+    | { kind: "file"; time: string; sub: Submission }
+    | { kind: "review"; time: string; review: (typeof reviews)[number] };
+  const timeline: TL[] = [
+    ...subs.map((s) => ({ kind: "file" as const, time: s.submitted_at, sub: s })),
+    ...reviews.map((r) => ({ kind: "review" as const, time: r.created_at, review: r })),
+  ].sort((a, b) => (a.time < b.time ? 1 : -1));
 
   const canReview = item.status === "submitted";
 
+  const spec: [string, React.ReactNode][] = [
+    ["Skill", <span className="mono text-wf-sm">{item.skill?.name ?? "—"}</span>],
+    ["Question type", QUESTION_TYPE_LABELS[item.question_type]],
+    ["Difficulty", DIFFICULTY_LABELS[item.difficulty_band]],
+    [
+      "Assignee",
+      <Assignee name={item.assignee?.full_name || item.assignee?.email} />,
+    ],
+  ];
+
   return (
-    <div className="space-y-8">
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="mb-2 flex items-center gap-3">
-            <h1 className="text-2xl font-semibold">{item.title}</h1>
+    <>
+      <PageHeader
+        title={item.title}
+        sub={QUESTION_TYPE_LABELS[item.question_type]}
+        back={{ href: "/admin/items", label: "Items" }}
+        actions={
+          <>
             <StatusBadge status={item.status} />
+            <a href={`/admin/items/${item.id}/edit`} className="btn btn--sm">
+              <Icon name="edit" />
+              Edit
+            </a>
+            <form action={deleteItem}>
+              <input type="hidden" name="id" value={item.id} />
+              <button type="submit" className="btn btn--sm btn--danger">
+                <Icon name="trash" />
+                Delete
+              </button>
+            </form>
+          </>
+        }
+      />
+
+      <div
+        className="content"
+        style={{ display: "grid", gridTemplateColumns: "1fr 360px", gap: 18, alignItems: "start" }}
+      >
+        {/* left column */}
+        <div className="stack" style={{ gap: 16 }}>
+          <div className="panel">
+            <div className="panel__hd">
+              <h3>Current submission</h3>
+              {latest && (
+                <span className="pill pill--submitted" style={{ marginLeft: 2 }}>
+                  <span className="pill__dot" />v{latest.version}
+                </span>
+              )}
+              <div className="panel__sp" />
+              {latestUrl && (
+                <a href={latestUrl} target="_blank" rel="noreferrer" className="btn btn--sm">
+                  <Icon name="down" />
+                  Download
+                </a>
+              )}
+            </div>
+            <div className="panel__bd">
+              {latest ? (
+                <SubmissionViewer url={latestUrl} fileName={latest.file_name} height={320} />
+              ) : (
+                <p className="faint text-wf-base">No submission yet.</p>
+              )}
+            </div>
           </div>
-          <p className="text-sm text-gray-500">
-            {QUESTION_TYPE_LABELS[item.question_type]} ·{" "}
-            {DIFFICULTY_LABELS[item.difficulty_band]} ·{" "}
-            {item.skill?.name ?? "no skill"} · assigned to{" "}
-            {item.assignee?.full_name || item.assignee?.email || "nobody"}
-          </p>
+
+          <Conversation
+            messages={messages}
+            itemId={item.id}
+            redirectTo={`/admin/items/${item.id}`}
+            meName={meName}
+          />
         </div>
-        <div className="flex gap-2">
-          <Link
-            href={`/admin/items/${item.id}/edit`}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
-          >
-            Edit
-          </Link>
-          <form action={deleteItem}>
-            <input type="hidden" name="id" value={item.id} />
-            <button
-              type="submit"
-              className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
-            >
-              Delete
-            </button>
-          </form>
+
+        {/* right column */}
+        <div className="stack" style={{ gap: 16 }}>
+          {canReview && latest && (
+            <div className="panel">
+              <div className="panel__hd">
+                <h3>Decision</h3>
+              </div>
+              <div className="panel__bd stack" style={{ gap: 10 }}>
+                <form action={reviewSubmission} className="stack" style={{ gap: 10 }}>
+                  <input type="hidden" name="submission_id" value={latest.id} />
+                  <input type="hidden" name="item_id" value={item.id} />
+                  <textarea
+                    name="comments"
+                    rows={3}
+                    placeholder="Comments (required when returning)…"
+                    className="field field--area"
+                  />
+                  <button type="submit" name="decision" value="approved" className="btn btn--primary">
+                    <Icon name="check" />
+                    Approve
+                  </button>
+                  <button type="submit" name="decision" value="returned" className="btn btn--danger">
+                    <Icon name="cmt" />
+                    Return with comments
+                  </button>
+                </form>
+                <p className="faint text-wf-sm" style={{ lineHeight: 1.5 }}>
+                  Approving moves this item into the question bank. Returning sends your
+                  comments back to {item.assignee?.full_name?.split(" ")[0] || "the writer"}.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="panel">
+            <div className="panel__hd">
+              <h3>Item spec</h3>
+            </div>
+            <div className="panel__bd" style={{ paddingTop: 6 }}>
+              <div className="stack">
+                {spec.map((r, i) => (
+                  <div className="spec-row" key={i}>
+                    <span className="spec-k">{r[0]}</span>
+                    <span className="spec-v">{r[1]}</span>
+                  </div>
+                ))}
+                <div className="spec-row" style={{ gridTemplateColumns: "1fr" }}>
+                  <span className="spec-k">Guidance</span>
+                  <span className="spec-v" style={{ lineHeight: 1.5 }}>
+                    {item.spec || "—"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel__hd">
+              <h3>Version history</h3>
+              <div className="panel__sp" />
+              <span className="faint text-wf-sm">{subs.length} versions</span>
+            </div>
+            <div className="panel__bd" style={{ paddingTop: 4, paddingBottom: 4 }}>
+              {timeline.length === 0 ? (
+                <p className="faint text-wf-base">Nothing yet.</p>
+              ) : (
+                <div className="stack">
+                  {timeline.map((t, i) => {
+                    if (t.kind === "file") {
+                      const url = signedByPath.get(t.sub.file_path);
+                      return (
+                        <div className="ver" key={`f-${t.sub.id}`}>
+                          <div className="ver__ic">
+                            <Icon name="file" />
+                          </div>
+                          <div className="ver__main">
+                            <div className="ver__name">{t.sub.file_name}</div>
+                            <div className="ver__meta">
+                              {item.assignee?.full_name || "Writer"} · {dateTime(t.sub.submitted_at)}
+                            </div>
+                          </div>
+                          {t.sub.id === latest?.id && (
+                            <span className="pill pill--submitted">
+                              <span className="pill__dot" />v{t.sub.version}
+                            </span>
+                          )}
+                          {url && (
+                            <a href={url} target="_blank" rel="noreferrer" className="tlink">
+                              <Icon name="down" />
+                            </a>
+                          )}
+                        </div>
+                      );
+                    }
+                    const r = t.review;
+                    const who = r.reviewer?.full_name || r.reviewer?.email || "Coordinator";
+                    return (
+                      <div className="ver" key={`r-${r.id}`}>
+                        <div className="ver__ic">
+                          <Icon name={r.decision === "approved" ? "check" : "cmt"} />
+                        </div>
+                        <div className="ver__main">
+                          <div className="ver__name">
+                            {r.decision === "approved" ? "Approved" : "Returned"}
+                            {r.comments ? ` — ${r.comments}` : ""}
+                          </div>
+                          <div className="ver__meta">
+                            {who} · {shortDate(r.created_at)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
-
-      <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
-          Spec
-        </h2>
-        <pre className="whitespace-pre-wrap rounded border border-gray-200 bg-white p-4 font-mono text-sm">
-          {item.spec || "—"}
-        </pre>
-      </section>
-
-      <section>
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
-          Submissions
-        </h2>
-        {subs.length === 0 ? (
-          <p className="text-sm text-gray-400">No submissions yet.</p>
-        ) : (
-          <ul className="space-y-3">
-            {subs.map((s) => {
-              const url = signedByPath.get(s.file_path);
-              const subReviews = reviewsBySubmission.get(s.id) ?? [];
-              return (
-                <li
-                  key={s.id}
-                  className="rounded border border-gray-200 bg-white p-4"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm">
-                      <span className="font-medium">Version {s.version}</span>
-                      {s.id === latest?.id && (
-                        <span className="ml-2 text-xs text-gray-400">(current)</span>
-                      )}
-                      <span className="ml-2 text-gray-500">{s.file_name}</span>
-                    </div>
-                    <span className="text-xs text-gray-400">
-                      {new Date(s.submitted_at).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    {url ? (
-                      <a
-                        href={url}
-                        className="text-sm font-medium underline"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Download
-                      </a>
-                    ) : (
-                      <span className="text-sm text-gray-400">File unavailable</span>
-                    )}
-                  </div>
-                  {subReviews.map((r) => (
-                    <div
-                      key={r.id}
-                      className="mt-3 rounded bg-gray-50 p-3 text-sm"
-                    >
-                      <span className="font-medium capitalize">{r.decision}</span>
-                      {r.comments && (
-                        <p className="mt-1 whitespace-pre-wrap text-gray-700">
-                          {r.comments}
-                        </p>
-                      )}
-                    </div>
-                  ))}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {canReview && latest && (
-        <section>
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
-            Review current submission (v{latest.version})
-          </h2>
-          <form
-            action={reviewSubmission}
-            className="max-w-2xl space-y-3 rounded border border-gray-200 bg-white p-4"
-          >
-            <input type="hidden" name="submission_id" value={latest.id} />
-            <input type="hidden" name="item_id" value={item.id} />
-            <textarea
-              name="comments"
-              rows={4}
-              placeholder="Comments (required when returning)"
-              className="w-full rounded border border-gray-300 px-3 py-2 text-sm"
-            />
-            <div className="flex gap-3">
-              <button
-                type="submit"
-                name="decision"
-                value="approved"
-                className="rounded bg-green-600 px-4 py-2 text-sm text-white hover:bg-green-500"
-              >
-                Approve
-              </button>
-              <button
-                type="submit"
-                name="decision"
-                value="returned"
-                className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"
-              >
-                Return with comments
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
-    </div>
+    </>
   );
 }

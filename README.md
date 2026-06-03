@@ -48,13 +48,15 @@ app does not build an email-confirmation callback flow.)
 
 ## 2. Run the migration
 
-The schema, enums, RLS policies, triggers, and the storage bucket all live in one file:
-`supabase/migrations/0001_init.sql`.
+Run the migrations in `supabase/migrations/` **in order**:
+
+1. `0001_init.sql` — schema, enums, RLS policies, triggers, storage bucket.
+2. `0002_messages.sql` — the per-item admin ⇄ writer conversation table + RLS.
 
 Easiest path — **SQL Editor**:
 
 1. Open your project's **SQL Editor**.
-2. Paste the contents of `supabase/migrations/0001_init.sql` and run it.
+2. Paste the contents of `0001_init.sql` and run it, then do the same for `0002_messages.sql`.
 
 Or with the **Supabase CLI** (if you've linked the project):
 
@@ -150,13 +152,24 @@ draft → assigned → submitted → (returned → submitted)* → approved
 ```
 supabase/
   migrations/0001_init.sql   schema + enums + RLS + privileges + triggers + storage
+  migrations/0002_messages.sql  per-item conversation table + RLS
   seed.ts                    local seed (service role)
 src/
   app/
     login, signup, auth/     email auth
-    admin/                   items list/new/[id]/edit, bank
+    admin/                   items (list/new/[id]/edit), bank, writers
     freelancer/              my items, item detail + upload
-  components/                NavBar, StatusBadge, ItemForm, SignOutButton
+    messages/                sendMessage server action (conversation)
+  components/                Sidebar, PageHeader, StatusBadge, Icon, Avatar,
+                             ItemForm, Conversation, SubmissionViewer
   lib/supabase/              client (browser), server (SSR), admin (seed), types
+  lib/format.ts              date / query-string helpers
 middleware.ts                session refresh + route protection
 ```
+
+## UI
+
+The interface follows a design handoff from Claude Design: a sidebar + topbar
+shell, dot status-pills, status count cards, panels, and a conversation thread
+on each item. Admin reviews can preview submitted PDFs inline; Word files
+download. Light theme only.

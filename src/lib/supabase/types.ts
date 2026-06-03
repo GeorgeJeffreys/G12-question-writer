@@ -115,6 +115,15 @@ export type Review = {
   updated_at: string;
 };
 
+export type Message = {
+  id: string;
+  item_id: string;
+  sender_id: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Question = {
   id: string;
   item_id: string;

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { ItemForm } from "@/components/ItemForm";
+import { PageHeader } from "@/components/PageHeader";
 import { updateItem } from "@/app/admin/actions";
 import type { Item } from "@/lib/supabase/types";
 
@@ -26,14 +27,19 @@ export default async function EditItemPage({
   if (!item) notFound();
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-semibold">Edit item</h1>
-      <ItemForm
-        action={updateItem}
-        item={item as Item}
-        skills={skills ?? []}
-        freelancers={freelancers ?? []}
+    <>
+      <PageHeader
+        title="Edit item"
+        back={{ href: `/admin/items/${id}`, label: "Back to item" }}
       />
-    </div>
+      <div className="content">
+        <ItemForm
+          action={updateItem}
+          item={item as Item}
+          skills={skills ?? []}
+          freelancers={freelancers ?? []}
+        />
+      </div>
+    </>
   );
 }

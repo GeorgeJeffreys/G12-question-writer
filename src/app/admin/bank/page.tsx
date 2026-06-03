@@ -1,5 +1,7 @@
-import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
+import { fullDate } from "@/lib/format";
 import {
   DIFFICULTY_BANDS,
   DIFFICULTY_LABELS,
@@ -16,7 +18,6 @@ type BankRow = {
   file_path: string;
   file_name: string;
   approved_at: string;
-  topic_tags: string[];
   item: { title: string } | null;
   skill: { name: string } | null;
 };
@@ -24,25 +25,17 @@ type BankRow = {
 export default async function QuestionBankPage({
   searchParams,
 }: {
-  searchParams: Promise<{
-    q?: string;
-    type?: string;
-    skill?: string;
-    difficulty?: string;
-  }>;
+  searchParams: Promise<{ q?: string; type?: string; skill?: string; difficulty?: string }>;
 }) {
   const { q, type, skill, difficulty } = await searchParams;
   const supabase = await createClient();
 
-  const { data: skills } = await supabase
-    .from("skills")
-    .select("*")
-    .order("name");
+  const { data: skills } = await supabase.from("skills").select("*").order("name");
 
   let query = supabase
     .from("questions")
     .select(
-      "id, question_type, difficulty_band, file_path, file_name, approved_at, topic_tags, item:items(title), skill:skills(name)",
+      "id, question_type, difficulty_band, file_path, file_name, approved_at, item:items(title), skill:skills(name)",
     )
     .order("approved_at", { ascending: false });
 
@@ -53,7 +46,6 @@ export default async function QuestionBankPage({
   const { data } = await query;
   let rows = (data ?? []) as unknown as BankRow[];
 
-  // Free-text filter on item title / skill name (small dataset — done in JS).
   if (q) {
     const needle = q.toLowerCase();
     rows = rows.filter(
@@ -67,141 +59,106 @@ export default async function QuestionBankPage({
   if (rows.length > 0) {
     const { data: signed } = await supabase.storage
       .from("submissions")
-      .createSignedUrls(
-        rows.map((r) => r.file_path),
-        60,
-      );
+      .createSignedUrls(rows.map((r) => r.file_path), 60);
     for (const s of signed ?? []) {
       if (s.signedUrl && s.path) signedByPath.set(s.path, s.signedUrl);
     }
   }
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-semibold">Question bank</h1>
+    <>
+      <PageHeader
+        title="Question bank"
+        sub={`${rows.length} approved questions · source for paper assembly`}
+      />
 
-      <form method="get" className="mb-4 flex flex-wrap items-end gap-3">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Search</label>
-          <input
-            type="text"
-            name="q"
-            defaultValue={q ?? ""}
-            placeholder="Title or skill"
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Type</label>
-          <select
-            name="type"
-            defaultValue={type ?? ""}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All</option>
+      <div className="content stack" style={{ gap: 14 }}>
+        <form method="get" className="row" style={{ gap: 10 }}>
+          <div className="search" style={{ minWidth: 260 }}>
+            <Icon name="search" />
+            <input name="q" defaultValue={q ?? ""} placeholder="Search approved questions…" />
+          </div>
+          <select name="type" defaultValue={type ?? ""} className="select">
+            <option value="">Question type</option>
             {QUESTION_TYPES.map((t) => (
               <option key={t} value={t}>
                 {QUESTION_TYPE_LABELS[t]}
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Skill</label>
-          <select
-            name="skill"
-            defaultValue={skill ?? ""}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All</option>
+          <select name="skill" defaultValue={skill ?? ""} className="select">
+            <option value="">Skill</option>
             {(skills ?? []).map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
             ))}
           </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs font-medium text-gray-500">Difficulty</label>
-          <select
-            name="difficulty"
-            defaultValue={difficulty ?? ""}
-            className="rounded border border-gray-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">All</option>
+          <select name="difficulty" defaultValue={difficulty ?? ""} className="select">
+            <option value="">Difficulty</option>
             {DIFFICULTY_BANDS.map((d) => (
               <option key={d} value={d}>
                 {DIFFICULTY_LABELS[d]}
               </option>
             ))}
           </select>
-        </div>
-        <button
-          type="submit"
-          className="rounded border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50"
-        >
-          Search
-        </button>
-        <Link href="/admin/bank" className="px-2 py-1.5 text-sm text-gray-500 underline">
-          Reset
-        </Link>
-      </form>
+          <button type="submit" className="btn btn--sm">
+            <Icon name="filter" />
+            Apply
+          </button>
+          <div style={{ flex: 1 }} />
+          <span className="faint text-wf-sm">{rows.length} results</span>
+        </form>
 
-      <div className="overflow-hidden rounded border border-gray-200 bg-white">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-gray-500">
-            <tr>
-              <th className="px-4 py-2 font-medium">Title</th>
-              <th className="px-4 py-2 font-medium">Type</th>
-              <th className="px-4 py-2 font-medium">Skill</th>
-              <th className="px-4 py-2 font-medium">Difficulty</th>
-              <th className="px-4 py-2 font-medium">Approved</th>
-              <th className="px-4 py-2 font-medium">File</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead>
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                  No approved questions match.
-                </td>
+                <th style={{ width: "38%" }}>Question</th>
+                <th>Type</th>
+                <th>Skill</th>
+                <th>Band</th>
+                <th>Approved</th>
+                <th></th>
               </tr>
-            )}
-            {rows.map((r) => {
-              const url = signedByPath.get(r.file_path);
-              return (
-                <tr key={r.id} className="border-t border-gray-100">
-                  <td className="px-4 py-2 font-medium">{r.item?.title ?? "—"}</td>
-                  <td className="px-4 py-2 text-gray-600">
-                    {QUESTION_TYPE_LABELS[r.question_type]}
-                  </td>
-                  <td className="px-4 py-2 text-gray-600">{r.skill?.name ?? "—"}</td>
-                  <td className="px-4 py-2 text-gray-600">
-                    {DIFFICULTY_LABELS[r.difficulty_band]}
-                  </td>
-                  <td className="px-4 py-2 text-gray-500">
-                    {new Date(r.approved_at).toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-2">
-                    {url ? (
-                      <a
-                        href={url}
-                        className="font-medium underline"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {r.file_name}
-                      </a>
-                    ) : (
-                      <span className="text-gray-400">{r.file_name}</span>
-                    )}
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="faint" style={{ textAlign: "center", padding: 32 }}>
+                    No approved questions match.
                   </td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              )}
+              {rows.map((r) => {
+                const url = signedByPath.get(r.file_path);
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      <div className="cell-title">{r.item?.title ?? "—"}</div>
+                      <div className="cell-sub mono">{r.file_name}</div>
+                    </td>
+                    <td className="muted">{QUESTION_TYPE_LABELS[r.question_type]}</td>
+                    <td className="mono muted text-wf-sm">{r.skill?.name ?? "—"}</td>
+                    <td className="muted">{DIFFICULTY_LABELS[r.difficulty_band]}</td>
+                    <td className="muted">{fullDate(r.approved_at)}</td>
+                    <td className="num">
+                      {url ? (
+                        <a href={url} target="_blank" rel="noreferrer" className="tlink">
+                          <Icon name="down" />
+                          Download
+                        </a>
+                      ) : (
+                        <span className="faint">{r.file_name}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
